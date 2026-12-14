@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // GitHub Pages serves project sites from /<repo>/. The deploy workflow sets BASE_PATH;
+  // local dev and preview keep '/'.
+  base: process.env.BASE_PATH || '/',
   // Allow tunnel hostnames (cloudflared / ngrok) when testing on a phone over HTTPS.
   server: { allowedHosts: true },
   preview: { allowedHosts: true },
@@ -14,8 +17,8 @@ export default defineConfig({
         name: 'PWA Payment Redirect POC',
         short_name: 'PayPOC',
         description: 'Test opening installed UPI payment apps from an installed PWA',
-        start_url: '/',
-        scope: '/',
+        start_url: '.', // relative to the manifest, so it works under any base path
+        scope: '.',
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#0f52ba',
