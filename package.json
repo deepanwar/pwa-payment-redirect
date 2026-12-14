@@ -1,0 +1,19 @@
+{
+  "name": "pwa-payment-redirect",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "icons": "python3 scripts/gen-icons.py"
+  },
+  "devDependencies": {
+    "vite": "^8.4.3",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

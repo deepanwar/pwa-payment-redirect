@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f52ba" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PayPOC" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>PWA Payment Redirect POC</title>
+  </head>
+  <body>
+    <header>
+      <h1>Payment redirect POC</h1>
+      <div id="env" class="chips"></div>
+      <button id="install" class="secondary" hidden>Install app</button>
+      <p id="ios-install-hint" class="hint" hidden>
+        To install on iOS: tap Share, then <b>Add to Home Screen</b>, then open the app from the home screen.
+      </p>
+    </header>
+
+    <main>
+      <div id="banner" class="banner" hidden></div>
+
+      <section class="card">
+        <h2>Payment details</h2>
+        <form id="form" autocomplete="off">
+          <label>Payee VPA <input name="pa" placeholder="merchant@okbank" required /></label>
+          <label>Payee name <input name="pn" placeholder="Merchant Name" required /></label>
+          <label>Amount (INR) <input name="am" type="number" inputmode="decimal" step="0.01" min="0" placeholder="1.00" /></label>
+          <label>Note <input name="tn" placeholder="POC test" /></label>
+          <label>Transaction ref <input name="tr" /></label>
+        </form>
+        <ul id="errors" class="errors"></ul>
+        <p class="hint">Test with a tiny amount (₹1) and a VPA you own. Payments made here are real.</p>
+      </section>
+
+      <section class="card" id="android-section">
+        <h2>Android</h2>
+        <div class="buttons">
+          <button data-kind="upi">Any UPI app (<code>upi://</code>)</button>
+          <button data-kind="intent-any">Any UPI app (<code>intent://</code> + fallback)</button>
+        </div>
+        <h3>Specific app (<code>intent://</code> with package)</h3>
+        <div class="buttons" id="android-apps"></div>
+      </section>
+
+      <section class="card" id="ios-section">
+        <h2>iOS</h2>
+        <p class="hint">iOS has no UPI app picker, so each app has its own scheme. If the app isn't installed, nothing happens; the fallback timer will notice.</p>
+        <div class="buttons" id="ios-apps"></div>
+      </section>
+
+      <section class="card">
+        <h2>QR / link (desktop testing)</h2>
+        <canvas id="qr" width="220" height="220"></canvas>
+        <code id="link" class="link"></code>
+      </section>
+
+      <section class="card">
+        <h2>Event log <button id="clear-log" class="secondary small">Clear</button></h2>
+        <ol id="log" class="log"></ol>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
