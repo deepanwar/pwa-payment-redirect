@@ -2,6 +2,8 @@ import './style.css';
 import QRCode from 'qrcode';
 import { APPS } from './apps.js';
 import { validate, upiQuery, upiLink, intentLink, iosLink } from './upi.js';
+import { parsePaymentQr } from './qrparse.js';
+import { scanWithCamera, scanImageFile, decoderName } from './scanner.js';
 
 // ---------- environment ----------
 const ua = navigator.userAgent;
@@ -16,6 +18,12 @@ const FALLBACK_MS = 2500;
 const PENDING_KEY = 'pendingPayment';
 const LOG_KEY = 'eventLog';
 const FORM_KEY = 'formValues';
+const SCAN_KEY = 'scannedQr';
+
+// Details of the last scanned merchant QR: { format, fields, extras }. Extras (mc, mode,
+// orgid, sign, ...) aren't in the form but are passed through to the payment app.
+let scanned = JSON.parse(localStorage.getItem(SCAN_KEY) || 'null');
+const extras = () => scanned?.extras ?? {};
 
 // ---------- event log (persisted: the OS may kill the PWA while the payment app is open) ----------
 function log(msg) {
@@ -67,7 +75,7 @@ async function refreshPreview() {
     ...errors.map((e) => Object.assign(document.createElement('li'), { textContent: e })),
   );
   document.querySelectorAll('button[data-kind]').forEach((b) => (b.disabled = errors.length > 0));
-  const link = errors.length ? '' : upiLink(upiQuery(v));
+  const link = errors.length ? '' : upiLink(upiQuery(v, extras()));
   $('#link').textContent = link || '(fill in valid details)';
   const canvas = $('#qr');
   if (link) await QRCode.toCanvas(canvas, link, { width: 220, margin: 1 });
@@ -79,7 +87,7 @@ form.addEventListener('input', refreshPreview);
 let fallbackTimer = null;
 
 function buildUrl(kind, appId) {
-  const q = upiQuery(values());
+  const q = upiQuery(values(), extras());
   const app = APPS.find((a) => a.id === appId);
   // Chrome navigates here if no app can handle the intent (app not installed).
   const fallbackUrl = `${location.origin}${location.pathname}?missing=${appId || 'any'}`;
@@ -133,9 +141,109 @@ function checkReturn(source) {
     'info',
   );
   localStorage.removeItem(PENDING_KEY);
-  form.elements.tr.value = newRef(); // fresh ref for the next attempt
+  // Fresh ref for the next attempt, unless it came from the merchant's QR (theirs to keep).
+  if (!scanned?.fields.tr) form.elements.tr.value = newRef();
   refreshPreview();
 }
+
+// ---------- QR scanning ----------
+function applyScan(text, source) {
+  log(`QR read (${source}): ${text}`);
+  let result;
+  try {
+    result = parsePaymentQr(text);
+  } catch (err) {
+    log(`QR rejected: ${err.message}`);
+    banner(err.message, 'warn');
+    return;
+  }
+  const { fields } = result;
+  const el = form.elements;
+  el.pa.value = fields.pa;
+  el.pn.value = fields.pn ?? '';
+  el.am.value = fields.am ?? ''; // static QRs have no amount: the payer types it
+  if (fields.tn) el.tn.value = fields.tn;
+  el.tr.value = fields.tr ?? newRef();
+
+  scanned = result;
+  localStorage.setItem(SCAN_KEY, JSON.stringify(scanned));
+  renderScanned();
+  refreshPreview();
+  banner(`Filled from ${result.format === 'emv' ? 'Bharat QR' : 'UPI QR'}${fields.am ? '' : '. Enter the amount.'}`, 'info');
+  if (!fields.am) el.am.focus();
+}
+
+function renderScanned() {
+  const box = $('#scanned');
+  box.hidden = !scanned;
+  if (!scanned) return box.replaceChildren();
+
+  const head = document.createElement('div');
+  head.className = 'scanned-head';
+  const title = document.createElement('span');
+  title.textContent = `Scanned ${scanned.format === 'emv' ? 'Bharat QR' : 'UPI QR'}`;
+  const clear = Object.assign(document.createElement('button'), {
+    type: 'button',
+    className: 'secondary small',
+    textContent: 'Clear',
+  });
+  clear.addEventListener('click', () => {
+    scanned = null;
+    localStorage.removeItem(SCAN_KEY);
+    form.elements.tr.value = newRef();
+    renderScanned();
+    refreshPreview();
+    log('Scanned QR cleared');
+  });
+  head.append(title, clear);
+  box.replaceChildren(head);
+
+  const entries = Object.entries(scanned.extras);
+  if (entries.length) {
+    const dl = document.createElement('dl');
+    for (const [k, v] of entries) {
+      dl.append(
+        Object.assign(document.createElement('dt'), { textContent: k }),
+        Object.assign(document.createElement('dd'), { textContent: v }),
+      );
+    }
+    box.append(dl);
+  }
+  const notes = [];
+  if (scanned.extras.mc) notes.push('Has a merchant code (mc), so apps treat this as a merchant payment.');
+  if (scanned.extras.sign) notes.push('Signed QR: changing the VPA or amount may make the app reject it.');
+  if (scanned.fields.tr) notes.push("Transaction ref comes from the merchant's QR and is kept between attempts.");
+  for (const n of notes) box.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: n }));
+}
+
+$('#scan-camera').addEventListener('click', async () => {
+  log(`Opening camera scanner (decoder: ${await decoderName()})`);
+  try {
+    const text = await scanWithCamera();
+    if (text) applyScan(text, 'camera');
+    else log('Scan cancelled');
+  } catch (err) {
+    log(`Camera error: ${err.message}`);
+    banner(err.message, 'warn');
+  }
+});
+
+$('#scan-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = ''; // allow picking the same file again
+  if (!file) return;
+  try {
+    const text = await scanImageFile(file);
+    if (text) applyScan(text, `image ${file.name}`);
+    else {
+      log(`No QR found in ${file.name}`);
+      banner('No QR code found in that image. Try a sharper or closer photo.', 'warn');
+    }
+  } catch (err) {
+    log(`Image scan error: ${err.message}`);
+    banner(`Could not read image: ${err.message}`, 'warn');
+  }
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
@@ -206,6 +314,8 @@ if (missing) {
 renderEnv();
 renderLog();
 restoreForm();
+if (scanned?.fields.tr) form.elements.tr.value = scanned.fields.tr;
+renderScanned();
 refreshPreview();
 checkReturn('page load'); // covers the case where the OS killed the PWA while away
 log(`Loaded: ${isStandalone() ? 'standalone' : 'browser'} mode`);

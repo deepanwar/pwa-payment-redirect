@@ -1,6 +1,6 @@
 // Building UPI deep links. Spec: NPCI "UPI Linking Specs" (upi://pay?pa=...&pn=...).
 
-const VPA_RE = /^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/;
+export const VPA_RE = /^[\w.\-]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/;
 
 export function validate({ pa, pn, am }) {
   const errors = [];
@@ -10,8 +10,12 @@ export function validate({ pa, pn, am }) {
   return errors;
 }
 
-/** The query string shared by every link form. Empty fields are omitted. */
-export function upiQuery({ pa, pn, am, tn, tr }) {
+/**
+ * The query string shared by every link form. Empty fields are omitted.
+ * `extras` carries merchant parameters from a scanned QR (mc, mode, orgid, sign, ...)
+ * that the form doesn't show; they are passed through unchanged.
+ */
+export function upiQuery({ pa, pn, am, tn, tr }, extras = {}) {
   const p = new URLSearchParams();
   p.set('pa', pa.trim());
   p.set('pn', pn.trim());
@@ -19,6 +23,7 @@ export function upiQuery({ pa, pn, am, tn, tr }) {
   p.set('cu', 'INR');
   if (tn) p.set('tn', tn.trim());
   if (tr) p.set('tr', tr.trim());
+  for (const [k, v] of Object.entries(extras)) if (!p.has(k) && v) p.set(k, v);
   // URLSearchParams encodes spaces as "+" (some UPI apps show it literally) and "@" as "%40"
   // (some apps fail to decode it in the VPA). Use %20 and a literal "@" instead.
   return p.toString().replace(/\+/g, '%20').replace(/%40/g, '@');

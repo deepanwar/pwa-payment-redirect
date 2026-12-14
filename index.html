@@ -24,6 +24,14 @@
 
       <section class="card">
         <h2>Payment details</h2>
+        <div class="scan-actions">
+          <button type="button" id="scan-camera">Scan QR</button>
+          <label>
+            <span class="as-button">From image</span>
+            <input type="file" id="scan-file" accept="image/*" />
+          </label>
+        </div>
+        <div id="scanned" class="scanned" hidden></div>
         <form id="form" autocomplete="off">
           <label>Payee VPA <input name="pa" placeholder="merchant@okbank" required /></label>
           <label>Payee name <input name="pn" placeholder="Merchant Name" required /></label>

@@ -24,6 +24,22 @@ The page also:
 - **Environment chips.** They show the platform, standalone vs. browser tab, and whether the page is a secure context.
 - **QR code** of the `upi://` link, so you can test from a desktop by scanning it with a phone.
 
+### Merchant QR scanner
+
+**Scan QR** opens the rear camera; **From image** decodes a photo or screenshot. Either one fills the form.
+
+- **Formats:** plain `upi://pay?...` links and **Bharat QR** (EMVCo, starts with `000201`). For Bharat QR,
+  the VPA comes from the merchant account templates (tags 26–51), along with the name (59), amount (54),
+  reference (62/05), purpose (62/08) and merchant category code (52).
+- **Extra merchant fields are kept.** Parameters the form doesn't show (`mc`, `mode`, `orgid`, `sign`, `mid`, …)
+  are listed under the form and passed to the payment app unchanged. `mc` makes apps treat the payment
+  as a merchant payment. A transaction ref from the QR is kept between attempts.
+- **Amount:** static QRs carry no amount, so the cursor jumps to the amount field.
+- **Decoder:** uses the native `BarcodeDetector` where it supports QR (Chrome on Android); otherwise `jsQR`,
+  which is loaded only when needed (iOS Safari, Firefox, desktop).
+- **Camera access:** needs HTTPS (GitHub Pages is fine). The camera is released when you cancel, after a
+  successful scan, or when the app goes to the background.
+
 App packages and iOS schemes are all in [src/apps.js](src/apps.js); edit that file to add or fix apps.
 The iOS schemes are the commonly used ones, not officially documented. Check each one on a device.
 
@@ -72,6 +88,8 @@ Open the `https://…trycloudflare.com` URL on the phone.
 ## Files
 
 - [src/upi.js](src/upi.js): building and validating UPI links (`upi://`, `intent://`, iOS schemes)
+- [src/qrparse.js](src/qrparse.js): parses UPI and Bharat QR text into form fields and extras
+- [src/scanner.js](src/scanner.js): camera overlay and image decoding (BarcodeDetector / jsQR)
 - [src/apps.js](src/apps.js): catalogue of payment apps (Android packages, iOS schemes)
 - [src/main.js](src/main.js): UI, launching, fallback timer, return detection, install prompt, log
 - [vite.config.js](vite.config.js): `vite-plugin-pwa` manifest and service worker
