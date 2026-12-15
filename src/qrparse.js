@@ -12,12 +12,17 @@ const FORM_KEYS = ['pa', 'pn', 'am', 'tn', 'tr'];
 const DROP_KEYS = ['cu'];
 
 /**
- * @returns {{ format: 'upi'|'emv', fields: Record<string,string>, extras: Record<string,string> }}
+ * @returns {{ format: 'upi'|'emv', raw?: string, fields: Record<string,string>, extras: Record<string,string> }}
+ *   `raw` (UPI URIs only) is the QR text exactly as read, so it can be sent on untouched.
  * @throws Error with a user-facing message if the QR isn't a UPI payment QR.
  */
 export function parsePaymentQr(text) {
   const raw = text.trim();
-  if (/^upi:\/\//i.test(raw)) return parseUpiUri(raw);
+  if (/^upi:\/\/pay\?/i.test(raw)) return parseUpiUri(raw);
+  if (/^upi:\/\//i.test(raw)) {
+    // e.g. upi://mandate (recurring). Sending it as a one-off payment would change its meaning.
+    throw new Error(`Only upi://pay QRs are supported, not "${raw.split('?')[0]}".`);
+  }
   if (raw.startsWith('000201')) return parseEmv(raw);
   throw new Error(`Not a UPI payment QR: "${raw.slice(0, 60)}${raw.length > 60 ? '…' : ''}"`);
 }
@@ -34,7 +39,7 @@ function parseUpiUri(raw) {
     else if (!DROP_KEYS.includes(k)) extras[k] = value;
   }
   if (!fields.pa || !VPA_RE.test(fields.pa)) throw new Error('UPI QR has no valid payee VPA (pa).');
-  return { format: 'upi', fields, extras };
+  return { format: 'upi', raw, fields, extras };
 }
 
 /** Parse EMVCo TLV: 2-digit tag, 2-digit length, value. */

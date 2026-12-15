@@ -20,10 +20,27 @@ const LOG_KEY = 'eventLog';
 const FORM_KEY = 'formValues';
 const SCAN_KEY = 'scannedQr';
 
-// Details of the last scanned merchant QR: { format, fields, extras }. Extras (mc, mode,
-// orgid, sign, ...) aren't in the form but are passed through to the payment app.
+// Details of the last scanned merchant QR: { format, raw, exact, fields, extras }.
+// exact: a upi:// QR is sent to the payment app exactly as read (raw), with the form locked.
+//   Rebuilding the link (reordering, re-encoding, adding cu) can break a signed QR.
+// Otherwise (Bharat QR, or after "Edit details") the link is built from the form, and extras
+// (mc, mode, orgid, sign, ...) that the form doesn't show are passed through.
 let scanned = JSON.parse(localStorage.getItem(SCAN_KEY) || 'null');
 const extras = () => scanned?.extras ?? {};
+const isExact = () => Boolean(scanned?.exact && scanned.raw);
+const saveScan = () => localStorage.setItem(SCAN_KEY, JSON.stringify(scanned));
+
+/** The raw QR's query string, untouched. */
+const exactQuery = () => scanned.raw.slice(scanned.raw.indexOf('?') + 1);
+/**
+ * The raw QR as a link. Used as-is when it starts with "upi://pay?"; otherwise only the
+ * scheme/host prefix is normalised (e.g. "UPI://PAY?"), because Android matches schemes
+ * case-sensitively. The query string is never changed.
+ */
+const exactUpiLink = () => (/^upi:\/\/pay\?/.test(scanned.raw) ? scanned.raw : `upi://pay?${exactQuery()}`);
+
+const currentErrors = () => (isExact() ? [] : validate(values()));
+const currentQuery = () => (isExact() ? exactQuery() : upiQuery(values(), extras()));
 
 // ---------- event log (persisted: the OS may kill the PWA while the payment app is open) ----------
 function log(msg) {
@@ -70,12 +87,12 @@ async function refreshPreview() {
   const v = values();
   const { tr, ...persist } = v;
   localStorage.setItem(FORM_KEY, JSON.stringify(persist));
-  const errors = validate(v);
+  const errors = currentErrors();
   $('#errors').replaceChildren(
     ...errors.map((e) => Object.assign(document.createElement('li'), { textContent: e })),
   );
   document.querySelectorAll('button[data-kind]').forEach((b) => (b.disabled = errors.length > 0));
-  const link = errors.length ? '' : upiLink(upiQuery(v, extras()));
+  const link = errors.length ? '' : isExact() ? exactUpiLink() : upiLink(upiQuery(v, extras()));
   $('#link').textContent = link || '(fill in valid details)';
   const canvas = $('#qr');
   if (link) await QRCode.toCanvas(canvas, link, { width: 220, margin: 1 });
@@ -87,13 +104,13 @@ form.addEventListener('input', refreshPreview);
 let fallbackTimer = null;
 
 function buildUrl(kind, appId) {
-  const q = upiQuery(values(), extras());
+  const q = currentQuery();
   const app = APPS.find((a) => a.id === appId);
   // Chrome navigates here if no app can handle the intent (app not installed).
   const fallbackUrl = `${location.origin}${location.pathname}?missing=${appId || 'any'}`;
   switch (kind) {
     case 'upi':
-      return upiLink(q);
+      return isExact() ? exactUpiLink() : upiLink(q);
     case 'intent-any':
       return intentLink(q, { fallbackUrl });
     case 'intent-app':
@@ -105,7 +122,7 @@ function buildUrl(kind, appId) {
 
 function launch(kind, appId) {
   const v = values();
-  if (validate(v).length) return;
+  if (currentErrors().length) return;
   const url = buildUrl(kind, appId);
   const label = appId ? APPS.find((a) => a.id === appId).name : 'any UPI app';
 
@@ -141,8 +158,8 @@ function checkReturn(source) {
     'info',
   );
   localStorage.removeItem(PENDING_KEY);
-  // Fresh ref for the next attempt, unless it came from the merchant's QR (theirs to keep).
-  if (!scanned?.fields.tr) form.elements.tr.value = newRef();
+  // Fresh ref for the next attempt, unless the QR decides it (theirs to keep, or sent as-is).
+  if (!isExact() && !scanned?.fields.tr) form.elements.tr.value = newRef();
   refreshPreview();
 }
 
@@ -158,19 +175,40 @@ function applyScan(text, source) {
     return;
   }
   const { fields } = result;
-  const el = form.elements;
-  el.pa.value = fields.pa;
-  el.pn.value = fields.pn ?? '';
-  el.am.value = fields.am ?? ''; // static QRs have no amount: the payer types it
-  if (fields.tn) el.tn.value = fields.tn;
-  el.tr.value = fields.tr ?? newRef();
-
-  scanned = result;
-  localStorage.setItem(SCAN_KEY, JSON.stringify(scanned));
+  scanned = { ...result, exact: result.format === 'upi' };
+  saveScan();
+  fillForm(fields);
+  setLocked(isExact());
   renderScanned();
   refreshPreview();
-  banner(`Filled from ${result.format === 'emv' ? 'Bharat QR' : 'UPI QR'}${fields.am ? '' : '. Enter the amount.'}`, 'info');
-  if (!fields.am) el.am.focus();
+  if (isExact()) {
+    log('Exact mode: the QR text will be sent unchanged');
+    banner(
+      `UPI QR will be sent to the payment app exactly as scanned.` +
+        (fields.am ? '' : ' It has no amount, so the payer enters it in the payment app.'),
+      'info',
+    );
+  } else {
+    banner(`Filled from Bharat QR (converted to a upi:// link)${fields.am ? '' : '. Enter the amount.'}`, 'info');
+    if (!fields.am) form.elements.am.focus();
+  }
+}
+
+/** Put scanned fields in the form. In exact mode the form mirrors the QR, gaps included. */
+function fillForm(fields) {
+  const el = form.elements;
+  const exact = isExact();
+  el.pa.value = fields.pa;
+  el.pn.value = fields.pn ?? '';
+  el.am.value = fields.am ?? ''; // static QRs have no amount
+  if (exact || fields.tn) el.tn.value = fields.tn ?? '';
+  el.tr.value = fields.tr ?? (exact ? '' : newRef());
+}
+
+function setLocked(locked) {
+  for (const input of form.elements) input.readOnly = locked;
+  form.classList.toggle('locked', locked);
+  form.elements.am.placeholder = locked ? 'Entered in the payment app' : '1.00';
 }
 
 function renderScanned() {
@@ -190,12 +228,33 @@ function renderScanned() {
   clear.addEventListener('click', () => {
     scanned = null;
     localStorage.removeItem(SCAN_KEY);
+    setLocked(false);
     form.elements.tr.value = newRef();
     renderScanned();
     refreshPreview();
     log('Scanned QR cleared');
   });
-  head.append(title, clear);
+  const actions = document.createElement('span');
+  if (isExact()) {
+    const editBtn = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'secondary small',
+      textContent: 'Edit details',
+    });
+    editBtn.addEventListener('click', () => {
+      scanned.exact = false;
+      saveScan();
+      setLocked(false);
+      if (!form.elements.tr.value) form.elements.tr.value = newRef();
+      renderScanned();
+      refreshPreview();
+      log('Exact mode off: the link is now built from the form');
+      form.elements.am.focus();
+    });
+    actions.append(editBtn, ' ');
+  }
+  actions.append(clear);
+  head.append(title, actions);
   box.replaceChildren(head);
 
   const entries = Object.entries(scanned.extras);
@@ -210,6 +269,16 @@ function renderScanned() {
     box.append(dl);
   }
   const notes = [];
+  if (isExact()) {
+    notes.push(
+      'Sent exactly as scanned; the fields are locked. "Edit details" rebuilds the link from the form, ' +
+        'which may break a signed QR.',
+    );
+  } else if (scanned.format === 'emv') {
+    notes.push("Bharat QR isn't a link, so it can't be sent as-is: it is converted to a upi:// link.");
+  } else {
+    notes.push('Edited: the link is rebuilt from the form, not sent as scanned.');
+  }
   if (scanned.extras.mc) notes.push('Has a merchant code (mc), so apps treat this as a merchant payment.');
   if (scanned.extras.sign) notes.push('Signed QR: changing the VPA or amount may make the app reject it.');
   if (scanned.fields.tr) notes.push("Transaction ref comes from the merchant's QR and is kept between attempts.");
@@ -314,7 +383,12 @@ if (missing) {
 renderEnv();
 renderLog();
 restoreForm();
-if (scanned?.fields.tr) form.elements.tr.value = scanned.fields.tr;
+if (isExact()) {
+  fillForm(scanned.fields);
+  setLocked(true);
+} else if (scanned?.fields.tr) {
+  form.elements.tr.value = scanned.fields.tr;
+}
 renderScanned();
 refreshPreview();
 checkReturn('page load'); // covers the case where the OS killed the PWA while away

@@ -31,10 +31,15 @@ The page also:
 - **Formats:** plain `upi://pay?...` links and **Bharat QR** (EMVCo, starts with `000201`). For Bharat QR,
   the VPA comes from the merchant account templates (tags 26–51), along with the name (59), amount (54),
   reference (62/05), purpose (62/08) and merchant category code (52).
-- **Extra merchant fields are kept.** Parameters the form doesn't show (`mc`, `mode`, `orgid`, `sign`, `mid`, …)
-  are listed under the form and passed to the payment app unchanged. `mc` makes apps treat the payment
-  as a merchant payment. A transaction ref from the QR is kept between attempts.
-- **Amount:** static QRs carry no amount, so the cursor jumps to the amount field.
+- **Scanned `upi://pay` QRs are sent exactly as read.** The QR text goes to the payment app byte for byte:
+  same field order, same encoding, no `cu` added. A signed merchant QR therefore keeps a valid signature.
+  The form is locked and only shows what the QR contains. **Edit details** unlocks it, and the link is
+  then rebuilt from the form. Other `upi://` actions (e.g. `upi://mandate`) are rejected.
+- **Bharat QR is converted.** It isn't a link, so it can't be sent as-is: its fields become a `upi://pay` link.
+  Merchant parameters the form doesn't show (`mc`, `mode`, `orgid`, `sign`, `mid`, …) are kept and
+  passed through, and a transaction ref from the QR is kept between attempts.
+- **Amount:** static QRs carry no amount. When the QR is sent as-is, the payer enters it in the payment app;
+  otherwise the cursor jumps to the amount field.
 - **Decoder:** uses the native `BarcodeDetector` where it supports QR (Chrome on Android); otherwise `jsQR`,
   which is loaded only when needed (iOS Safari, Firefox, desktop).
 - **Camera access:** needs HTTPS (GitHub Pages is fine). The camera is released when you cancel, after a
